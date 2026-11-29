@@ -21,12 +21,15 @@ const Footer = () => (
   </footer>
 );
 
+const DEFAULT_LOCATION = 'Lagos';
+const DEFAULT_SPORT_NAME = 'Tennis';
+
 export default function HomePage() {
   const navigate = useNavigate();
   
   // Search state
   const [searchData, setSearchData] = useState({
-    location: '',
+    location: DEFAULT_LOCATION,
     sport: ''
   });
   const [searchResults, setSearchResults] = useState({
@@ -39,6 +42,9 @@ export default function HomePage() {
   const [topFacilities, setTopFacilities] = useState([]);
   const [loadingFacilities, setLoadingFacilities] = useState(true);
 
+  // Sport options use database IDs, so the default is looked up by name
+  const defaultSportId = sports.find(s => s.name === DEFAULT_SPORT_NAME)?.id || '';
+
   // Fetch available sports from API
   useEffect(() => {
     const fetchSports = async () => {
@@ -46,6 +52,11 @@ export default function HomePage() {
         const response = await axios.get(`${URL}/sports`);
         if (response.data.success) {
           setSports(response.data.data);
+          const defaultSport = response.data.data.find(s => s.name === DEFAULT_SPORT_NAME);
+          if (defaultSport) {
+            // Keep the visitor's choice if they picked one while sports were loading
+            setSearchData(prev => ({ ...prev, sport: prev.sport || defaultSport.id }));
+          }
         }
       } catch (error) {
         console.error('Error fetching sports:', error);
@@ -121,7 +132,7 @@ export default function HomePage() {
 
   // Clear search
   const clearSearch = () => {
-    setSearchData({ location: '', sport: '' });
+    setSearchData({ location: DEFAULT_LOCATION, sport: defaultSportId });
     setSearchResults({
       facilities: [],
       coaches: [],
