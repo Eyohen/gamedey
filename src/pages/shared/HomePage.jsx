@@ -1,8 +1,9 @@
 //pages/HomePage.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ShoppingBag, Search, Menu, Star, ArrowRight, Users, Award, Truck } from 'lucide-react';
 import axios from 'axios';
 import { URL } from '../../url';
+import { DEMO_SPORTS, findDemoFacilities } from '../../utils/demoData';
 import { useNavigate } from 'react-router-dom';
 
 import Navbar from '../../components/Navbar';
@@ -23,6 +24,8 @@ const Footer = () => (
 
 const DEFAULT_LOCATION = 'Lagos';
 const DEFAULT_SPORT_NAME = 'Tennis';
+// Fail fast to demo data instead of leaving the visitor waiting on a dead API
+const API_TIMEOUT_MS = 6000;
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -30,7 +33,7 @@ export default function HomePage() {
   // Search state
   const [searchData, setSearchData] = useState({
     location: DEFAULT_LOCATION,
-    sport: ''
+    sport: `demo-${DEFAULT_SPORT_NAME}`
   });
   const [searchResults, setSearchResults] = useState({
     facilities: [],
@@ -38,32 +41,37 @@ export default function HomePage() {
     loading: false,
     hasSearched: false
   });
-  const [sports, setSports] = useState([]);
+  const [sports, setSports] = useState(DEMO_SPORTS);
+  // Resolves to the live sports list, or null if the API is unreachable
+  const liveSports = useRef(Promise.resolve(null));
   const [topFacilities, setTopFacilities] = useState([]);
   const [loadingFacilities, setLoadingFacilities] = useState(true);
 
   // Sport options use database IDs, so the default is looked up by name
   const defaultSportId = sports.find(s => s.name === DEFAULT_SPORT_NAME)?.id || '';
 
-  // Fetch available sports from API
+  // Fetch available sports from API, keeping the built-in list if it fails
   useEffect(() => {
     const fetchSports = async () => {
       try {
-        const response = await axios.get(`${URL}/sports`);
-        if (response.data.success) {
-          setSports(response.data.data);
-          const defaultSport = response.data.data.find(s => s.name === DEFAULT_SPORT_NAME);
-          if (defaultSport) {
-            // Keep the visitor's choice if they picked one while sports were loading
-            setSearchData(prev => ({ ...prev, sport: prev.sport || defaultSport.id }));
-          }
-        }
+        const response = await axios.get(`${URL}/sports`, { timeout: API_TIMEOUT_MS });
+        const list = response.data.success ? response.data.data : [];
+        if (!list.length) return null;
+
+        setSports(list);
+        // Carry the selection over from the built-in option to the matching live one
+        setSearchData(prev => {
+          const name = DEMO_SPORTS.find(s => s.id === prev.sport)?.name;
+          return name ? { ...prev, sport: list.find(s => s.name === name)?.id || '' } : prev;
+        });
+        return list;
       } catch (error) {
         console.error('Error fetching sports:', error);
+        return null;
       }
     };
 
-    fetchSports();
+    liveSports.current = fetchSports();
   }, []);
 
   // Fetch top facilities for homepage
@@ -71,13 +79,15 @@ export default function HomePage() {
     const fetchTopFacilities = async () => {
       try {
         const response = await axios.get(`${URL}/facilities`, {
-          params: { limit: 6 }
+          params: { limit: 6 },
+          timeout: API_TIMEOUT_MS
         });
         if (response.data.success) {
           setTopFacilities(response.data.data);
         }
       } catch (error) {
         console.error('Error fetching top facilities:', error);
+        setTopFacilities(findDemoFacilities({ city: DEFAULT_LOCATION }));
       } finally {
         setLoadingFacilities(false);
       }
@@ -106,28 +116,38 @@ export default function HomePage() {
 
     setSearchResults(prev => ({ ...prev, loading: true, hasSearched: true }));
 
+    const sportName = sports.find(s => s.id === searchData.sport)?.name;
+    const showResults = facilities =>
+      setSearchResults({ facilities, coaches: [], loading: false, hasSearched: true });
+    const showDemoResults = () =>
+      showResults(findDemoFacilities({ city: searchData.location, sport: sportName }));
+
+    const live = await liveSports.current;
+    if (!live) {
+      showDemoResults();
+      return;
+    }
+
     try {
       const params = { limit: 12 };
       if (searchData.location) params.search = searchData.location;
-      if (searchData.sport) params.sport = searchData.sport;
+      if (sportName) params.sport = live.find(s => s.name === sportName)?.id;
 
-      const facilitiesResponse = await axios.get(`${URL}/facilities`, { params });
-
-      setSearchResults({
-        facilities: facilitiesResponse.data.success ? facilitiesResponse.data.data : [],
-        coaches: [],
-        loading: false,
-        hasSearched: true
-      });
+      const response = await axios.get(`${URL}/facilities`, { params, timeout: API_TIMEOUT_MS });
+      showResults(response.data.success ? response.data.data : []);
     } catch (error) {
       console.error('Search error:', error);
-      setSearchResults({
-        facilities: [],
-        coaches: [],
-        loading: false,
-        hasSearched: true
-      });
+      showDemoResults();
     }
+  };
+
+  // Demo venues have no detail page to open
+  const openFacility = (facility) => {
+    if (facility.isDemo) {
+      alert('This is a demo listing and cannot be booked.');
+      return;
+    }
+    navigate(`/choose-facility/${facility.id}`);
   };
 
   // Clear search
@@ -262,7 +282,7 @@ export default function HomePage() {
                           <div 
                             key={facility.id}
                             className="flex-none w-72 bg-white rounded-xl shadow-md overflow-hidden cursor-pointer hover:shadow-lg transition-shadow"
-                            onClick={() => navigate(`/choose-facility/${facility.id}`)}
+                            onClick={() => openFacility(facility)}
                           >
                             <div className="w-full h-40 bg-gray-200">
                               {facility.images && facility.images.length > 0 ? (
@@ -301,7 +321,7 @@ export default function HomePage() {
                         <div 
                           key={facility.id}
                           className="bg-white rounded-xl shadow-md overflow-hidden cursor-pointer hover:shadow-lg transition-shadow"
-                          onClick={() => navigate(`/choose-facility/${facility.id}`)}
+                          onClick={() => openFacility(facility)}
                         >
                           <div className="w-full h-48 bg-gray-200">
                             {facility.images && facility.images.length > 0 ? (
@@ -485,7 +505,7 @@ export default function HomePage() {
                       <div
                         key={facility.id}
                         className="flex-none w-72 bg-white rounded-xl shadow-md overflow-hidden cursor-pointer hover:shadow-lg transition-shadow"
-                        onClick={() => navigate(`/choose-facility/${facility.id}`)}
+                        onClick={() => openFacility(facility)}
                       >
                         <div className="w-full h-40 bg-gray-200">
                           {facility.images && facility.images.length > 0 ? (
@@ -523,7 +543,7 @@ export default function HomePage() {
                     <div
                       key={facility.id}
                       className="bg-white rounded-xl shadow-md overflow-hidden cursor-pointer hover:shadow-lg transition-shadow"
-                      onClick={() => navigate(`/choose-facility/${facility.id}`)}
+                      onClick={() => openFacility(facility)}
                     >
                       <div className="w-full h-48 bg-gray-200">
                         {facility.images && facility.images.length > 0 ? (
